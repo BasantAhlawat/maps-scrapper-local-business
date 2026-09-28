@@ -343,3 +343,7 @@ tool (
 	github.com/golangci/golangci-lint/v2/cmd/golangci-lint
 	golang.org/x/vuln/cmd/govulncheck
 )
+
+// Windows-compatibility fix: upstream launches Chrome with --single-process
+// and --no-zygote, which are unsupported on Windows. See thirdparty/scrapemate.
+replace github.com/gosom/scrapemate => ./thirdparty/scrapemate

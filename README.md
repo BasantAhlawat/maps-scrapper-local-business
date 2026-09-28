@@ -1,5 +1,7 @@
 # Google Maps Scraper
 
+> **Local Windows / Lead-Finder setup:** see [SETUP.md](SETUP.md) for how to set up this fork on a new laptop and run it. It covers cloning, building, the Web UI, lead filters, website scoring and sorted output.
+
 <p align="center">
   <a href="https://github.com/gosom/google-maps-scraper/stargazers"><img src="https://img.shields.io/github/stars/gosom/google-maps-scraper?style=social" alt="GitHub Stars"></a>
   <a href="https://github.com/gosom/google-maps-scraper/network/members"><img src="https://img.shields.io/github/forks/gosom/google-maps-scraper?style=social" alt="GitHub Forks"></a>
