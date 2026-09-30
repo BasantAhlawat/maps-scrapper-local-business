@@ -1,10 +1,11 @@
-// Command webui provides a minimal local web page for running
-// google-maps-scraper with a query list and lead-quality filters, then
-// exposes the resulting CSV files as clickable downloads.
+// Command webui provides a minimal local web page with two tools: a lead
+// finder (scrape every business of a type in a city, filter and download it)
+// and a market check (count how many of them have no website).
 package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,7 @@ import (
 type jobStatus string
 
 const (
+	statusLocating  jobStatus = "locating"
 	statusScraping  jobStatus = "scraping"
 	statusAuditing  jobStatus = "auditing"
 	statusFiltering jobStatus = "filtering"
@@ -36,13 +38,19 @@ const (
 )
 
 type job struct {
-	ID            string    `json:"id"`
-	Status        jobStatus `json:"status"`
-	Error         string    `json:"error,omitempty"`
-	RawCount      int       `json:"raw_count"`
-	FilteredCount int       `json:"filtered_count"`
-	RawCSVURL     string    `json:"raw_csv_url,omitempty"`
-	LeadsCSVURL   string    `json:"leads_csv_url,omitempty"`
+	ID            string         `json:"id"`
+	Status        jobStatus      `json:"status"`
+	Error         string         `json:"error,omitempty"`
+	RawCount      int            `json:"raw_count"`
+	FilteredCount int            `json:"filtered_count"`
+	RawCSVURL     string         `json:"raw_csv_url,omitempty"`
+	LeadsCSVURL   string         `json:"leads_csv_url,omitempty"`
+	LeadsXLSXURL  string         `json:"leads_xlsx_url,omitempty"`
+	Market        *marketStats   `json:"market,omitempty"`
+	Step          string         `json:"step,omitempty"`
+	Skipped       []string       `json:"skipped,omitempty"`
+	Progress      *progress      `json:"progress,omitempty"`
+	Live          *websiteCounts `json:"live,omitempty"`
 
 	cancel context.CancelFunc
 }
@@ -110,6 +118,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", handleIndex)
+	mux.HandleFunc("GET /catalog.js", handleCatalog)
 	mux.HandleFunc("POST /api/run", handleRun)
 	mux.HandleFunc("GET /api/status/{id}", handleStatus)
 	mux.HandleFunc("POST /api/cancel/{id}", handleCancel)
@@ -138,31 +147,17 @@ func handleIndex(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte(indexHTML))
 }
 
+func handleCatalog(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(catalogJS))
+}
+
 func handleRun(w http.ResponseWriter, r *http.Request) {
-	// The browser submits multipart/form-data (FormData in JS); fall back to
-	// ParseForm for plain application/x-www-form-urlencoded submitters (e.g. curl).
-	if err := r.ParseMultipartForm(10 << 20); err != nil && err != http.ErrNotMultipart {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+	spec, sp, err := parseSearchSpec(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
-	}
-
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
-		return
-	}
-
-	queries := parseQueries(r.FormValue("queries"))
-	if len(queries) == 0 {
-		http.Error(w, "at least one query is required", http.StatusBadRequest)
-		return
-	}
-
-	depth := formInt(r, "depth", 1)
-	concurrency := formInt(r, "concurrency", 2)
-	inactivity := strings.TrimSpace(r.FormValue("inactivity"))
-
-	if inactivity == "" {
-		inactivity = "3m"
 	}
 
 	crit := filterCriteria{
@@ -204,18 +199,22 @@ func handleRun(w http.ResponseWriter, r *http.Request) {
 		crit.ops = append(crit.ops, op)
 	}
 
-	id := fmt.Sprintf("%d", time.Now().UnixNano())
+	j := newJob()
 
-	j := &job{ID: id, Status: statusScraping}
-
-	mu.Lock()
-	jobs[id] = j
-	mu.Unlock()
-
-	go runJob(j, queries, depth, concurrency, inactivity, crit)
+	go runJob(j, spec, sp, crit)
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"job_id": id})
+	_ = json.NewEncoder(w).Encode(map[string]string{"job_id": j.ID})
+}
+
+func newJob() *job {
+	j := &job{ID: fmt.Sprintf("%d", time.Now().UnixNano()), Status: statusScraping}
+
+	mu.Lock()
+	jobs[j.ID] = j
+	mu.Unlock()
+
+	return j
 }
 
 func handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -266,20 +265,6 @@ func handleCancel(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
-func parseQueries(raw string) []string {
-	lines := strings.Split(raw, "\n")
-	queries := make([]string, 0, len(lines))
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			queries = append(queries, line)
-		}
-	}
-
-	return queries
-}
-
 func formInt(r *http.Request, name string, def int) int {
 	v := strings.TrimSpace(r.FormValue(name))
 	if v == "" {
@@ -294,76 +279,51 @@ func formInt(r *http.Request, name string, def int) int {
 	return n
 }
 
-func runJob(j *job, queries []string, depth, concurrency int, inactivity string, crit filterCriteria) {
+// scrapeParams are the google-maps-scraper inputs for one job.
+type scrapeParams struct {
+	queries     []string
+	depth       int
+	concurrency int
+	inactivity  string
+	extraArgs   []string
+}
+
+// startJobContext creates the job's cancellable context and registers its
+// cancel func so /api/cancel can stop it.
+func startJobContext(j *job) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	mu.Lock()
 	j.cancel = cancel
 	mu.Unlock()
 
-	jobDir := filepath.Join(dataDir, j.ID)
-	if err := os.MkdirAll(jobDir, 0o755); err != nil {
-		failJob(j, fmt.Errorf("cannot create job dir: %w", err))
+	return ctx, cancel
+}
+
+func runJob(j *job, spec searchSpec, sp scrapeParams, crit filterCriteria) {
+	ctx, cancel := startJobContext(j)
+	defer cancel()
+
+	started := time.Now()
+
+	out, ok := runSearches(ctx, j, spec, sp)
+	if !ok {
 		return
 	}
 
-	queriesPath := filepath.Join(jobDir, "queries.txt")
-	if err := os.WriteFile(queriesPath, []byte(strings.Join(queries, "\n")+"\n"), 0o644); err != nil {
-		failJob(j, fmt.Errorf("cannot write queries file: %w", err))
-		return
-	}
-
-	rawCSVPath := filepath.Join(jobDir, "results.csv")
-
-	//nolint:gosec // arguments are constructed from validated numeric/duration values, not passed through a shell
-	cmd := exec.CommandContext(ctx, scraperBinary,
-		"-input", queriesPath,
-		"-results", rawCSVPath,
-		"-depth", strconv.Itoa(depth),
-		"-c", strconv.Itoa(concurrency),
-		"-exit-on-inactivity", inactivity,
-	)
-	// Chrome spawns many child processes; on cancel, kill the whole tree
-	// instead of just the top-level scraper process, and don't let a wedged
-	// process block Wait() forever.
-	cmd.Cancel = func() error { return killProcessTree(cmd) }
-	cmd.WaitDelay = 5 * time.Second
-
-	logPath := filepath.Join(jobDir, "scraper.log")
-
-	logFile, err := os.Create(logPath)
-	if err != nil {
-		failJob(j, fmt.Errorf("cannot create log file: %w", err))
-		return
-	}
-	defer logFile.Close()
-
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-
-	runErr := cmd.Run()
-
-	if ctx.Err() != nil {
-		cancelJob(j)
-		return
-	}
-
-	if runErr != nil {
-		failJob(j, fmt.Errorf("scrape failed (see %s): %w", logPath, runErr))
-		return
-	}
+	stats := computeMarket(out, spec)
 
 	mu.Lock()
+	j.Market = &stats
 	j.Status = statusFiltering
 	if crit.auditWebsites {
 		j.Status = statusAuditing
 	}
 	mu.Unlock()
 
-	leadsCSVPath := filepath.Join(jobDir, "leads.csv")
+	leadsCSVPath := filepath.Join(out.jobDir, "leads.csv")
 
-	rawCount, filteredCount, err := filterCSV(ctx, rawCSVPath, leadsCSVPath, crit)
+	rawCount, filteredCount, err := filterCSV(ctx, out.csvPath, leadsCSVPath, crit)
 	if err != nil {
 		if ctx.Err() != nil {
 			cancelJob(j)
@@ -375,13 +335,77 @@ func runJob(j *job, queries []string, depth, concurrency int, inactivity string,
 		return
 	}
 
+	rep := jobReport{spec: spec, sp: sp, crit: crit, stats: stats, kept: filteredCount, skipped: out.skipped, started: started}
+	if err := writeLeadsWorkbook(leadsCSVPath, filepath.Join(out.jobDir, "leads.xlsx"), rep); err != nil {
+		failJob(j, fmt.Errorf("writing the Excel file failed: %w", err))
+		return
+	}
+
 	mu.Lock()
 	j.Status = statusDone
 	j.RawCount = rawCount
 	j.FilteredCount = filteredCount
 	j.RawCSVURL = "/downloads/" + j.ID + "/results.csv"
 	j.LeadsCSVURL = "/downloads/" + j.ID + "/leads.csv"
+	j.LeadsXLSXURL = "/downloads/" + j.ID + "/leads.xlsx"
 	mu.Unlock()
+}
+
+// runScrape runs google-maps-scraper once for j, writing its files into
+// jobDir with the given name suffix, and returns the results CSV path. ok is
+// false if the job was cancelled or failed (already recorded on j).
+func runScrape(ctx context.Context, j *job, sp scrapeParams, jobDir, name string) (rawCSVPath string, ok bool) {
+	queriesPath := filepath.Join(jobDir, "queries-"+name+".txt")
+	if err := os.WriteFile(queriesPath, []byte(strings.Join(sp.queries, "\n")+"\n"), 0o644); err != nil {
+		failJob(j, fmt.Errorf("cannot write queries file: %w", err))
+		return "", false
+	}
+
+	rawCSVPath = rawFilePath(jobDir, name)
+
+	args := append([]string{
+		"-input", queriesPath,
+		"-results", rawCSVPath,
+		"-depth", strconv.Itoa(sp.depth),
+		"-c", strconv.Itoa(sp.concurrency),
+		"-exit-on-inactivity", sp.inactivity,
+	}, sp.extraArgs...)
+
+	//nolint:gosec // arguments are constructed from validated values, not passed through a shell
+	cmd := exec.CommandContext(ctx, scraperBinary, args...)
+	// Chrome spawns many child processes; on cancel, kill the whole tree
+	// instead of just the top-level scraper process, and don't let a wedged
+	// process block Wait() forever.
+	cmd.Cancel = func() error { return killProcessTree(cmd) }
+	cmd.WaitDelay = 5 * time.Second
+
+	logPath := filepath.Join(jobDir, "scraper-"+name+".log")
+
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		failJob(j, fmt.Errorf("cannot create log file: %w", err))
+		return "", false
+	}
+	defer logFile.Close()
+
+	// One shared writer for both streams, so progress parsing never runs concurrently.
+	out := io.MultiWriter(logFile, &progressWriter{j: j})
+	cmd.Stdout = out
+	cmd.Stderr = out
+
+	runErr := cmd.Run()
+
+	if ctx.Err() != nil {
+		cancelJob(j)
+		return "", false
+	}
+
+	if runErr != nil {
+		failJob(j, fmt.Errorf("scrape failed (see %s): %w", logPath, runErr))
+		return "", false
+	}
+
+	return rawCSVPath, true
 }
 
 // killProcessTree terminates cmd's process and all of its descendants.
@@ -680,214 +704,8 @@ func isSocialOnly(website string) bool {
 	return matchHost(website, socialDomains) != ""
 }
 
-const indexHTML = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>Google Maps Scraper</title>
-<style>
-  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; }
-  h1 { font-size: 1.4rem; }
-  fieldset { margin-bottom: 1rem; border: 1px solid #ccc; border-radius: 6px; }
-  legend { font-weight: 600; padding: 0 .4rem; }
-  label { display: block; margin: .5rem 0 .2rem; }
-  textarea { width: 100%; box-sizing: border-box; font-family: monospace; }
-  input[type=number], input[type=text] { width: 8rem; }
-  .row { display: flex; gap: 1.5rem; flex-wrap: wrap; align-items: center; }
-  .checks label { display: inline-flex; align-items: center; gap: .4rem; margin-right: 1rem; }
-  button { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
-  #status { margin-top: 1rem; padding: .8rem; border-radius: 6px; background: #f4f4f4; display: none; }
-  #status.visible { display: block; }
-  #status a { display: inline-block; margin-top: .5rem; margin-right: 1rem; font-weight: 600; }
-  .error { color: #b00020; }
-  .filter-row { display: flex; align-items: center; gap: .8rem; padding: .5rem .6rem; margin-bottom: .4rem; background: #f7f7f7; border-radius: 4px; }
-  .filter-row label { display: inline-flex; align-items: center; gap: .4rem; margin: 0; }
-  .filter-row .filter-toggle { font-weight: 600; min-width: 15rem; }
-  .filter-row input[type=number] { width: 6rem; }
-  .filter-row input[type=number]:disabled { background: #eee; }
-  .filter-row .connector { width: 4.5rem; font-size: .8rem; font-weight: 600; }
-  .filter-hint { font-size: .85rem; color: #555; margin: 0 0 .8rem; }
-</style>
-</head>
-<body>
-<h1>Google Maps Scraper</h1>
+//go:embed index.html
+var indexHTML string
 
-<form id="scrape-form">
-  <fieldset>
-    <legend>Queries (one per line, e.g. "restaurant in athens")</legend>
-    <textarea name="queries" rows="6" placeholder="restaurant in athens&#10;restaurant in rome&#10;restaurant in paris" required></textarea>
-  </fieldset>
-
-  <fieldset>
-    <legend>Scrape settings</legend>
-    <div class="row">
-      <label>Depth <input type="number" name="depth" value="1" min="1"></label>
-      <label>Concurrency <input type="number" name="concurrency" value="2" min="1"></label>
-      <label>Exit after inactivity <input type="text" name="inactivity" value="3m"></label>
-    </div>
-  </fieldset>
-
-  <fieldset>
-    <legend>Filters (check a filter to enable it)</legend>
-
-    <p class="filter-hint">
-      Filters are grouped by their connector: every <strong>AND</strong> filter must match, and at least one
-      <strong>OR</strong> filter must match. The two groups are then combined with AND - so marking
-      a=AND, b=OR, c=AND, d=OR gives <code>a &amp; c &amp; (b | d)</code>.
-    </p>
-
-    <div class="filter-row">
-      <select name="no_website_op" class="connector" disabled><option value="and">AND</option><option value="or">OR</option></select>
-      <label class="filter-toggle"><input type="checkbox" name="no_website_enabled" data-op="no_website_op"> No website</label>
-    </div>
-
-    <div class="filter-row">
-      <select name="no_phone_op" class="connector" disabled><option value="and">AND</option><option value="or">OR</option></select>
-      <label class="filter-toggle"><input type="checkbox" name="no_phone_enabled" data-op="no_phone_op"> No phone number</label>
-    </div>
-
-    <div class="filter-row">
-      <select name="has_phone_op" class="connector" disabled><option value="and">AND</option><option value="or">OR</option></select>
-      <label class="filter-toggle"><input type="checkbox" name="has_phone_enabled" data-op="has_phone_op"> Has phone number</label>
-    </div>
-
-    <div class="filter-row">
-      <select name="max_reviews_op" class="connector" disabled><option value="and">AND</option><option value="or">OR</option></select>
-      <label class="filter-toggle"><input type="checkbox" name="max_reviews_enabled" data-op="max_reviews_op" data-enables="max_reviews_input"> Max reviews</label>
-      <input type="number" name="max_reviews" id="max_reviews_input" min="0" placeholder="e.g. 10" disabled>
-    </div>
-
-    <div class="filter-row">
-      <select name="max_rating_op" class="connector" disabled><option value="and">AND</option><option value="or">OR</option></select>
-      <label class="filter-toggle"><input type="checkbox" name="max_rating_enabled" data-op="max_rating_op" data-enables="max_rating_input"> Max rating</label>
-      <input type="number" name="max_rating" id="max_rating_input" min="0" max="5" step="0.1" placeholder="e.g. 3.5" disabled>
-    </div>
-
-    <div class="filter-row">
-      <select name="max_website_score_op" class="connector" disabled><option value="and">AND</option><option value="or">OR</option></select>
-      <label class="filter-toggle"><input type="checkbox" name="max_website_score_enabled" data-op="max_website_score_op" data-enables="max_website_score_input" data-audit-filter> Max website score (poor website)</label>
-      <input type="number" name="max_website_score" id="max_website_score_input" min="0" max="100" placeholder="e.g. 60" disabled>
-    </div>
-
-    <div class="filter-row">
-      <select name="min_opportunity_score_op" class="connector" disabled><option value="and">AND</option><option value="or">OR</option></select>
-      <label class="filter-toggle"><input type="checkbox" name="min_opportunity_score_enabled" data-op="min_opportunity_score_op" data-enables="min_opportunity_score_input" data-audit-filter> Min opportunity score</label>
-      <input type="number" name="min_opportunity_score" id="min_opportunity_score_input" min="0" max="100" placeholder="e.g. 50" disabled>
-    </div>
-  </fieldset>
-
-  <fieldset>
-    <legend>Website quality audit (slower - fetches and scores each business's website)</legend>
-    <div class="checks">
-      <label><input type="checkbox" name="audit_websites" id="audit-websites-checkbox"> Audit websites for quality</label>
-    </div>
-    <p style="font-size:.85rem;color:#555;margin:.6rem 0 0">
-      Scores technical quality, SEO, content, trust signals, and conversion (CTAs/booking/phone) from the
-      website's HTML - no screenshots or visual analysis yet. Opportunity score combines website weakness with
-      review count/rating. Required for the "Max website score" and "Min opportunity score" filters above
-      (checked automatically when you enable one of those filters). Generic pages listed as the website
-      (Instagram/Facebook, Linktree, free blog/site-builder subdomains, Yelp/DoorDash etc.) score 0. Those two
-      filters only apply to rows that list some website - also enable "No website" with an OR connector to catch
-      businesses with no website at all too. Results are sorted: no website first, then lowest website score.
-    </p>
-  </fieldset>
-
-  <button type="submit">Run Scrape</button>
-  <button type="button" id="cancel-btn" style="display:none">Cancel</button>
-</form>
-
-<div id="status"></div>
-
-<script>
-const form = document.getElementById('scrape-form');
-const statusEl = document.getElementById('status');
-const cancelBtn = document.getElementById('cancel-btn');
-const auditCheckbox = document.getElementById('audit-websites-checkbox');
-let pollTimer = null;
-let currentJobId = null;
-
-// Every enabled filter needs a visible connector, since the connector decides
-// which group (AND or OR) the filter belongs to.
-const filterToggles = Array.from(document.querySelectorAll('[data-op]'));
-
-function refreshConnectors() {
-  filterToggles.forEach((checkbox) => {
-    const connector = document.querySelector('[name="' + checkbox.dataset.op + '"]');
-    connector.disabled = !checkbox.checked;
-    connector.style.visibility = checkbox.checked ? 'visible' : 'hidden';
-  });
-}
-
-filterToggles.forEach((checkbox) => {
-  checkbox.addEventListener('change', () => {
-    if (checkbox.dataset.enables) {
-      document.getElementById(checkbox.dataset.enables).disabled = !checkbox.checked;
-    }
-    if (checkbox.checked && checkbox.hasAttribute('data-audit-filter')) {
-      auditCheckbox.checked = true;
-    }
-    refreshConnectors();
-  });
-});
-
-refreshConnectors();
-
-form.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  clearInterval(pollTimer);
-
-  statusEl.className = 'visible';
-  statusEl.innerHTML = 'Starting scrape...';
-
-  const resp = await fetch('/api/run', { method: 'POST', body: new FormData(form) });
-  if (!resp.ok) {
-    statusEl.innerHTML = '<span class="error">' + await resp.text() + '</span>';
-    return;
-  }
-  const { job_id } = await resp.json();
-  currentJobId = job_id;
-  cancelBtn.style.display = 'inline-block';
-  poll(job_id);
-});
-
-cancelBtn.addEventListener('click', async () => {
-  if (!currentJobId) return;
-  cancelBtn.disabled = true;
-  await fetch('/api/cancel/' + currentJobId, { method: 'POST' });
-});
-
-function poll(jobId) {
-  pollTimer = setInterval(async () => {
-    const resp = await fetch('/api/status/' + jobId);
-    const j = await resp.json();
-
-    if (j.status === 'scraping') {
-      statusEl.innerHTML = 'Scraping Google Maps... this can take a while depending on the number of queries.';
-    } else if (j.status === 'auditing') {
-      statusEl.innerHTML = 'Scrape finished, auditing website quality... this fetches every business website and can take a while.';
-    } else if (j.status === 'filtering') {
-      statusEl.innerHTML = 'Scrape finished, applying filters...';
-    } else if (j.status === 'cancelled') {
-      clearInterval(pollTimer);
-      cancelBtn.style.display = 'none';
-      cancelBtn.disabled = false;
-      statusEl.innerHTML = 'Cancelled.';
-    } else if (j.status === 'error') {
-      clearInterval(pollTimer);
-      cancelBtn.style.display = 'none';
-      cancelBtn.disabled = false;
-      statusEl.innerHTML = '<span class="error">Failed: ' + j.error + '</span>';
-    } else if (j.status === 'done') {
-      clearInterval(pollTimer);
-      cancelBtn.style.display = 'none';
-      cancelBtn.disabled = false;
-      statusEl.innerHTML =
-        'Done. ' + j.filtered_count + ' of ' + j.raw_count + ' places matched your filters.<br>' +
-        '<a href="' + j.leads_csv_url + '" download>Download filtered leads.csv</a>' +
-        '<a href="' + j.raw_csv_url + '" download>Download raw results.csv</a>';
-    }
-  }, 2000);
-}
-</script>
-</body>
-</html>`
+//go:embed catalog.js
+var catalogJS string

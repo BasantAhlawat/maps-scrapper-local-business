@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Google Maps Lead Tools</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; background: #f5f6f8; color: #1f2328; line-height: 1.45; }
+  main { max-width: 760px; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+  h1 { font-size: 1.35rem; margin: 0 0 1rem; }
+  h2 { font-size: 1.05rem; margin: 0 0 .75rem; }
+  .muted { color: #59636e; font-size: .9rem; }
+  .optional { font-weight: normal; color: #59636e; font-size: .85rem; margin-left: .35rem; }
+
+  .bar { height: 12px; background: #eaeef2; border-radius: 999px; overflow: hidden; margin: .7rem 0 .4rem; }
+  .bar > div { height: 100%; background: #0969da; transition: width .5s; }
+  .bar.indeterminate > div { width: 30% !important; animation: slide 1.2s infinite ease-in-out; }
+  @keyframes slide { from { margin-left: -30%; } to { margin-left: 100%; } }
+  .counts { font-size: .9rem; }
+  .live { margin-top: .6rem; font-size: .9rem; }
+
+  .intro { margin: 0 0 1rem; }
+  .card { background: #fff; border: 1px solid #d0d7de; border-radius: 8px; padding: 1.1rem 1.2rem; margin-bottom: 1rem; }
+
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  @media (max-width: 560px) { .fields { grid-template-columns: 1fr; } }
+  .field label { display: block; font-weight: 600; margin-bottom: .3rem; }
+  .field input, .field select { width: 100%; padding: .55rem .6rem; font-size: 1rem; border: 1px solid #d0d7de; border-radius: 6px; }
+  .field .hint { display: block; font-size: .82rem; color: #59636e; margin-top: .25rem; }
+
+  .filter { display: grid; grid-template-columns: 1fr 7rem 8.5rem; gap: .75rem; align-items: center;
+            padding: .55rem .2rem; border-top: 1px solid #eaeef2; }
+  .filter:first-of-type { border-top: none; }
+  .filter label { display: flex; align-items: center; gap: .5rem; cursor: pointer; }
+  .filter input[type=number], .filter select { width: 100%; padding: .35rem .4rem; border: 1px solid #d0d7de; border-radius: 6px; font-size: .95rem; }
+  .filter input[type=number]:disabled, .filter select:disabled { background: #f0f2f4; color: #8c959f; }
+
+  details.advanced { background: #fff; border: 1px solid #d0d7de; border-radius: 8px; margin-bottom: 1rem; }
+  details.advanced summary { cursor: pointer; padding: .8rem 1.2rem; font-weight: 600; }
+  details.advanced .fields { padding: 0 1.2rem 1.1rem; }
+
+  .check { display: flex; gap: .5rem; align-items: flex-start; cursor: pointer; }
+  .check input { margin-top: .25rem; }
+
+  .actions { display: flex; gap: .75rem; align-items: center; }
+  button.primary { background: #0969da; color: #fff; border: none; border-radius: 6px; padding: .7rem 1.6rem; font-size: 1rem; font-weight: 600; cursor: pointer; }
+  button.primary:disabled { background: #8cb4e8; cursor: not-allowed; }
+  button.secondary { background: #fff; color: #cf222e; border: 1px solid #cf222e; border-radius: 6px; padding: .6rem 1.1rem; font-size: .95rem; cursor: pointer; }
+
+  .status { display: none; margin-top: 1rem; padding: 1rem 1.2rem; border-radius: 8px; background: #fff; border: 1px solid #d0d7de; }
+  .status.visible { display: block; }
+  .status.running { border-left: 4px solid #0969da; }
+  .status.ok { border-left: 4px solid #1a7f37; }
+  .status.fail { border-left: 4px solid #cf222e; }
+  .status .elapsed { color: #59636e; font-size: .9rem; margin-top: .3rem; }
+  .downloads { display: flex; gap: .75rem; flex-wrap: wrap; margin-top: .8rem; }
+  .downloads a { display: inline-block; padding: .5rem .9rem; border-radius: 6px; background: #eef4fd; color: #0969da; font-weight: 600; text-decoration: none; }
+  .downloads a.main { background: #0969da; color: #fff; }
+
+  table.stats { border-collapse: collapse; width: 100%; margin-top: .8rem; }
+  table.stats td { padding: .5rem .6rem; border-bottom: 1px solid #eaeef2; }
+  table.stats td.num { text-align: right; font-weight: 600; white-space: nowrap; }
+  table.stats tr.key td { background: #fff8e1; font-weight: 600; }
+  .big { font-size: 1.6rem; font-weight: 700; }
+
+  .picker-field { margin-bottom: 1rem; }
+  .picker-field > label { display: block; font-weight: 600; margin-bottom: .3rem; }
+  .picker { position: relative; }
+  .picker-box { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; min-height: 2.6rem; padding: .3rem .4rem;
+                border: 1px solid #d0d7de; border-radius: 6px; background: #fff; cursor: text; }
+  .picker-box:focus-within { border-color: #0969da; box-shadow: 0 0 0 3px rgba(9,105,218,.15); }
+  .picker-box input { flex: 1; min-width: 12rem; border: none; outline: none; font-size: 1rem; padding: .3rem; }
+  .tag { display: inline-flex; align-items: center; gap: .35rem; background: #eef4fd; border: 1px solid #c8dcf7;
+         border-radius: 999px; padding: .15rem .3rem .15rem .65rem; font-size: .9rem; }
+  .tag .sub { color: #59636e; font-size: .8rem; }
+  .tag button { border: none; background: none; cursor: pointer; font-size: 1rem; line-height: 1; color: #59636e; padding: 0 .25rem; }
+  .tag button:hover { color: #cf222e; }
+  .picker-list { position: absolute; z-index: 10; left: 0; right: 0; top: calc(100% + 4px); max-height: 18rem; overflow-y: auto;
+                 margin: 0; padding: .25rem 0; list-style: none; background: #fff; border: 1px solid #d0d7de; border-radius: 6px;
+                 box-shadow: 0 8px 24px rgba(140,149,159,.25); }
+  .picker-list li { display: flex; align-items: center; gap: .5rem; padding: .4rem .7rem; cursor: pointer; }
+  .picker-list li.active { background: #eef4fd; }
+  .picker-list li.selected .opt-name::before { content: '\2713  '; color: #1a7f37; font-weight: 700; }
+  .picker-list li.group { cursor: default; font-size: .75rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+                          color: #59636e; background: #f6f8fa; }
+  .picker-list li.empty { cursor: default; color: #59636e; }
+  .opt-name { flex: 1; }
+  .opt-meta { color: #59636e; font-size: .82rem; text-align: right; }
+  .badge { display: inline-block; font-size: .7rem; font-weight: 700; padding: .05rem .4rem; border-radius: 4px; margin-left: .3rem; }
+  .badge.type { background: #f0f2f4; color: #59636e; font-weight: 600; }
+  .cc-CA { background: #ffe3e3; color: #a4161a; }
+  .cc-US { background: #dbeafe; color: #1e40af; }
+  .cc-IN { background: #ffedd5; color: #9a3412; }
+  .cc-XX { background: #f0f2f4; color: #59636e; }
+  .picker-actions { font-size: .82rem; margin-top: .25rem; }
+  .picker-actions button { background: none; border: none; color: #0969da; cursor: pointer; padding: 0; font-size: .82rem; }
+  .combo-summary { font-size: .9rem; }
+  .combo-summary .warn { color: #9a6700; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Google Maps Lead Tools</h1>
+
+  <section id="tab-leads">
+    <p class="intro muted">Pick one or more types of business and places. Every type is searched in every place. You get the matching businesses as an Excel file, plus how many of all businesses found have no website.</p>
+
+    <form id="leads-form">
+      <div class="card">
+        <h2>1. What and where</h2>
+        <div class="picker-field">
+          <label>Types of business</label>
+          <div class="picker" data-picker="services" data-name="services_json" data-placeholder="Type to search, e.g. dental"></div>
+        </div>
+        <div class="picker-field">
+          <label>Places</label>
+          <div class="picker" data-picker="places" data-name="places_json" data-placeholder="Type a city or state, e.g. Calgary"></div>
+        </div>
+        <div class="combo-summary muted"></div>
+      </div>
+
+      <div class="card">
+        <h2>2. Filters <span class="optional">optional - leave all unticked to keep every business</span></h2>
+        <p class="muted" style="margin-top:0">
+          Tick a filter to use it. <strong>Must</strong> filters all have to match. If you pick any
+          <strong>Any of</strong> filters, at least one of those has to match too.
+        </p>
+
+        <div class="filter">
+          <label><input type="checkbox" name="no_website_enabled" data-op="no_website_op"> No website</label>
+          <span></span>
+          <select name="no_website_op"><option value="and">Must</option><option value="or">Any of</option></select>
+        </div>
+        <div class="filter">
+          <label><input type="checkbox" name="has_phone_enabled" data-op="has_phone_op"> Has a phone number</label>
+          <span></span>
+          <select name="has_phone_op"><option value="and">Must</option><option value="or">Any of</option></select>
+        </div>
+        <div class="filter">
+          <label><input type="checkbox" name="no_phone_enabled" data-op="no_phone_op"> No phone number</label>
+          <span></span>
+          <select name="no_phone_op"><option value="and">Must</option><option value="or">Any of</option></select>
+        </div>
+        <div class="filter">
+          <label><input type="checkbox" name="max_reviews_enabled" data-op="max_reviews_op" data-value="max_reviews"> At most this many reviews</label>
+          <input type="number" name="max_reviews" min="0" placeholder="e.g. 10">
+          <select name="max_reviews_op"><option value="and">Must</option><option value="or">Any of</option></select>
+        </div>
+        <div class="filter">
+          <label><input type="checkbox" name="max_rating_enabled" data-op="max_rating_op" data-value="max_rating"> Rating at most</label>
+          <input type="number" name="max_rating" min="0" max="5" step="0.1" placeholder="e.g. 3.5">
+          <select name="max_rating_op"><option value="and">Must</option><option value="or">Any of</option></select>
+        </div>
+        <div class="filter">
+          <label><input type="checkbox" name="max_website_score_enabled" data-op="max_website_score_op" data-value="max_website_score" data-audit> Poor website: score at most</label>
+          <input type="number" name="max_website_score" min="0" max="100" placeholder="e.g. 50">
+          <select name="max_website_score_op"><option value="and">Must</option><option value="or">Any of</option></select>
+        </div>
+        <div class="filter">
+          <label><input type="checkbox" name="min_opportunity_score_enabled" data-op="min_opportunity_score_op" data-value="min_opportunity_score" data-audit> Opportunity score at least</label>
+          <input type="number" name="min_opportunity_score" min="0" max="100" placeholder="e.g. 50">
+          <select name="min_opportunity_score_op"><option value="and">Must</option><option value="or">Any of</option></select>
+        </div>
+
+        <p class="muted" style="margin-bottom:0">
+          Tip - "no website <em>or</em> a poor website, with a phone": Has a phone number = <strong>Must</strong>,
+          No website = <strong>Any of</strong>, Poor website: score at most 50 = <strong>Any of</strong>.
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>3. Website quality check <span class="optional">optional, slower</span></h2>
+        <label class="check">
+          <input type="checkbox" name="audit_websites" id="audit-websites">
+          <span>
+            Score each business's website (0-100) and add the scores to the spreadsheet.
+            <span class="muted">Turned on automatically by the website/opportunity score filters. Instagram, Facebook,
+            Linktree, free Wix/Blogspot pages, Yelp etc. count as score 0.</span>
+          </span>
+        </label>
+      </div>
+
+      <div class="advanced-slot"></div>
+
+      <div class="actions">
+        <button type="submit" class="primary">Find leads</button>
+      </div>
+    </form>
+
+    <div class="status" id="leads-status"></div>
+  </section>
+</main>
+
+<template id="advanced-template">
+  <details class="advanced">
+    <summary>Advanced settings</summary>
+    <div class="fields">
+      <div class="field" style="grid-column: 1 / -1">
+        <label>Coverage</label>
+        <select name="coverage">
+          <option value="thorough" selected>Whole city - find every business (recommended, slow)</option>
+          <option value="standard">Quick - one search, about 120 businesses at most</option>
+        </select>
+        <span class="hint">"Whole city" splits the city into up to 150 map areas and searches each one. A big city can take 15-60 minutes. Businesses outside the city are left out.</span>
+      </div>
+      <div class="field">
+        <label>Depth</label>
+        <input type="number" name="depth" value="10" min="1">
+        <span class="hint">How far to scroll each result list. Higher finds more but is slower.</span>
+      </div>
+      <div class="field">
+        <label>Concurrency</label>
+        <input type="number" name="concurrency" value="4" min="1">
+        <span class="hint">Browser windows working in parallel (2-8).</span>
+      </div>
+      <div class="field">
+        <label>Exit after inactivity</label>
+        <input type="text" name="inactivity" value="3m">
+        <span class="hint">Stop when nothing new is found for this long (e.g. 3m, 10m).</span>
+      </div>
+    </div>
+  </details>
+</template>
+
+<script src="/catalog.js"></script>
+<script>
+// ---------- Advanced settings ----------
+const advancedTemplate = document.getElementById('advanced-template');
+document.querySelectorAll('.advanced-slot').forEach((slot) => {
+  slot.replaceWith(advancedTemplate.content.cloneNode(true));
+});
+
+// ---------- Filters ----------
+const auditCheckbox = document.getElementById('audit-websites');
+
+document.querySelectorAll('.filter input[type=checkbox]').forEach((checkbox) => {
+  const form = checkbox.form;
+  const refresh = () => {
+    form.elements[checkbox.dataset.op].disabled = !checkbox.checked;
+    if (checkbox.dataset.value) {
+      const input = form.elements[checkbox.dataset.value];
+      input.disabled = !checkbox.checked;
+      input.required = checkbox.checked;
+    }
+  };
+  checkbox.addEventListener('change', () => {
+    refresh();
+    if (checkbox.checked && checkbox.hasAttribute('data-audit')) auditCheckbox.checked = true;
+  });
+  refresh();
+});
+
+// ---------- Tag pickers (types of business, places) ----------
+function escapeHTML(s) {
+  const d = document.createElement('div');
+  d.textContent = s == null ? '' : String(s);
+  return d.innerHTML;
+}
+
+const codeBadge = (code) => '<span class="badge cc-' + code + '">' + (code === 'XX' ? 'Other' : code) + '</span>';
+
+const pickerSources = {
+  services: {
+    noun: 'type of business',
+    items: SERVICES.map((s) => ({
+      key: s.label.toLowerCase(), name: s.label, value: { label: s.label, terms: s.terms },
+      search: [s.label, ...s.terms, ...(s.aliases || [])].join(' | ').toLowerCase(),
+    })),
+    custom: (text) => ({ key: text.toLowerCase(), name: text, value: { label: text, terms: [text] }, custom: true }),
+    option: (it) => '<span class="opt-name">' + escapeHTML(it.name) + '</span>' +
+      (it.value.terms.length > 1 ? '<span class="opt-meta">searches: ' + escapeHTML(it.value.terms.join(', ')) + '</span>' : ''),
+    tag: (it) => escapeHTML(it.name),
+  },
+  places: {
+    noun: 'place',
+    items: PLACES.map((p) => ({
+      key: p.query.toLowerCase(), name: p.name, value: p.query, place: p,
+      search: [p.name, p.region, p.country, p.code, p.typeLabel].join(' | ').toLowerCase(),
+    })),
+    custom: (text) => ({
+      key: text.toLowerCase(), name: text, value: text, custom: true,
+      place: { kind: 'custom', name: text, region: '', country: 'Typed by you', code: 'XX', typeLabel: '' },
+    }),
+    group: (it) => it.place.country,
+    option: (it) => {
+      const p = it.place;
+      return '<span class="opt-name">' + escapeHTML(p.name) +
+        (p.kind === 'region' ? '<span class="badge type">' + escapeHTML(p.typeLabel) + '</span>' : '') + '</span>' +
+        '<span class="opt-meta">' + (p.region ? escapeHTML(p.region) + ', ' : '') + escapeHTML(p.country) + '</span>' +
+        codeBadge(p.code);
+    },
+    tag: (it) => {
+      const p = it.place;
+      const sub = p.kind === 'region' ? p.typeLabel : p.region;
+      return escapeHTML(p.name) + (sub ? ' <span class="sub">' + escapeHTML(sub) + '</span>' : '') + codeBadge(p.code);
+    },
+  },
+};
+
+// Lower is a better match: name starts with the text, then a word in the name
+// does, then the text appears anywhere (region, country, aliases...). -1 = no match.
+function matchScore(it, q) {
+  const name = it.name.toLowerCase();
+  if (name.startsWith(q)) return 0;
+  if (name.split(/[\s/,.()-]+/).some((w) => w.startsWith(q))) return 1;
+  if (it.search.includes(q)) return 2;
+  return -1;
+}
+
+function createPicker(root, source, onChange) {
+  root.innerHTML =
+    '<div class="picker-box"><input type="text" autocomplete="off" role="combobox" aria-expanded="false"></div>' +
+    '<ul class="picker-list" role="listbox" hidden></ul>' +
+    '<input type="hidden" name="' + root.dataset.name + '" value="[]">' +
+    '<div class="picker-actions" hidden><button type="button">Clear all</button></div>';
+
+  const box = root.querySelector('.picker-box');
+  const input = box.querySelector('input');
+  const list = root.querySelector('.picker-list');
+  const hidden = root.querySelector('input[type=hidden]');
+  const actions = root.querySelector('.picker-actions');
+  const selected = [];
+  let shown = [];
+  let active = 0;
+
+  const isSelected = (it) => selected.some((s) => s.key === it.key);
+
+  function sync() {
+    hidden.value = JSON.stringify(selected.map((s) => s.value));
+    box.querySelectorAll('.tag').forEach((t) => t.remove());
+    selected.forEach((it) => {
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.innerHTML = source.tag(it) + '<button type="button" aria-label="Remove">&times;</button>';
+      tag.querySelector('button').addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggle(it);
+      });
+      box.insertBefore(tag, input);
+    });
+    actions.hidden = selected.length === 0;
+    input.placeholder = selected.length ? 'Add more...' : root.dataset.placeholder;
+    onChange();
+  }
+
+  function toggle(it) {
+    const i = selected.findIndex((s) => s.key === it.key);
+    if (i >= 0) selected.splice(i, 1); else selected.push(it);
+    sync();
+    if (!list.hidden) render();
+  }
+
+  function render() {
+    const q = input.value.trim().toLowerCase();
+    shown = !q ? source.items.slice() : source.items
+      .map((it, idx) => ({ it, idx, s: matchScore(it, q) }))
+      .filter((x) => x.s >= 0)
+      .sort((a, b) => a.s - b.s || a.idx - b.idx)
+      .map((x) => x.it);
+    if (q && !shown.some((it) => it.name.toLowerCase() === q)) shown.push(source.custom(input.value.trim()));
+    active = Math.min(Math.max(active, 0), shown.length - 1);
+
+    let html = '';
+    let lastGroup = null;
+    shown.forEach((it, i) => {
+      if (!q && source.group && source.group(it) !== lastGroup) {
+        lastGroup = source.group(it);
+        html += '<li class="group">' + escapeHTML(lastGroup) + '</li>';
+      }
+      const cls = (isSelected(it) ? 'selected ' : '') + (i === active ? 'active' : '');
+      const body = it.custom
+        ? '<span class="opt-name">Add "' + escapeHTML(it.name) + '" as a new ' + source.noun + '</span>'
+        : source.option(it);
+      html += '<li role="option" data-i="' + i + '" class="' + cls + '">' + body + '</li>';
+    });
+    list.innerHTML = html || '<li class="empty">No matches</li>';
+    const activeEl = list.querySelector('li.active');
+    if (activeEl) activeEl.scrollIntoView({ block: 'nearest' });
+  }
+
+  function open() {
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    render();
+  }
+
+  function close() {
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+  }
+
+  function choose(it) {
+    toggle(it);
+    input.value = '';
+    render();
+    active = shown.findIndex((s) => s.key === it.key);
+    render();
+  }
+
+  box.addEventListener('click', () => input.focus());
+  input.addEventListener('focus', open);
+  input.addEventListener('blur', close);
+  input.addEventListener('input', () => { active = 0; open(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (list.hidden) { open(); return; }
+      active += e.key === 'ArrowDown' ? 1 : -1;
+      render();
+    } else if (e.key === 'Enter') {
+      e.preventDefault(); // never submit the form from the picker
+      if (!list.hidden && shown[active]) {
+        choose(shown[active]);
+        close(); // typing again reopens it; keeps the list from covering the next field
+      }
+    } else if (e.key === 'Escape') {
+      close();
+    } else if (e.key === 'Backspace' && input.value === '' && selected.length) {
+      toggle(selected[selected.length - 1]);
+    }
+  });
+  // mousedown (not click) so the input keeps focus and the list stays open.
+  list.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const li = e.target.closest('li[data-i]');
+    if (li) choose(shown[Number(li.dataset.i)]);
+  });
+  actions.querySelector('button').addEventListener('click', () => {
+    selected.splice(0, selected.length);
+    sync();
+  });
+
+  sync();
+
+  return {
+    selected: () => selected.slice(),
+    // Adds whatever is still typed in the box, so it isn't silently ignored on submit.
+    commitPending() {
+      const text = input.value.trim();
+      if (!text) return;
+      const exact = source.items.find((it) => it.name.toLowerCase() === text.toLowerCase());
+      const it = exact || source.custom(text);
+      if (!isSelected(it)) toggle(it);
+      input.value = '';
+    },
+  };
+}
+
+function updateSummary(form) {
+  const services = form.pickers.services.selected();
+  const places = form.pickers.places.selected();
+  const el = form.querySelector('.combo-summary');
+  if (!services.length || !places.length) {
+    el.textContent = 'Pick at least one type of business and one place.';
+    return;
+  }
+  const wholeCity = form.elements.coverage.value === 'thorough';
+  const combos = services.length * places.length;
+  let html = services.length + ' type' + (services.length > 1 ? 's' : '') + ' of business &times; ' +
+    places.length + ' place' + (places.length > 1 ? 's' : '') + ' = <strong>' + combos + ' combination' +
+    (combos > 1 ? 's' : '') + '</strong>.';
+  if (wholeCity) {
+    html += ' Each place is scanned separately (roughly 10-60 minutes per place, longer with many types).';
+    if (places.some((p) => p.place.kind === 'region')) {
+      html += '<br><span class="warn">A whole state/province is very large, so the scan is coarse and can miss businesses. ' +
+        'For complete results pick its cities instead.</span>';
+    }
+  }
+  if (combos > 20) html += '<br><span class="warn">This is a big job and can take many hours.</span>';
+  el.innerHTML = html;
+}
+
+document.querySelectorAll('form').forEach((form) => {
+  const roots = form.querySelectorAll('.picker');
+  if (!roots.length) return;
+  form.pickers = {};
+  roots.forEach((root) => {
+    form.pickers[root.dataset.picker] = createPicker(root, pickerSources[root.dataset.picker], () => {
+      if (form.pickers.services && form.pickers.places) updateSummary(form);
+    });
+  });
+  updateSummary(form);
+  form.addEventListener('change', () => updateSummary(form));
+});
+
+// ---------- Running a job ----------
+function formatElapsed(ms) {
+  const s = Math.floor(ms / 1000);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return (h ? h + 'h ' : '') + m + 'm ' + String(sec).padStart(2, '0') + 's';
+}
+
+// progressView describes the current state: step text, bar fill (null = still
+// working but no measurable progress) and the counts line.
+function progressView(j, elapsedMs) {
+  if (!j) return { step: 'Starting...', fraction: null, counts: '' };
+
+  const step = escapeHTML(j.step || 'Working');
+  const p = j.progress;
+
+  switch (j.status) {
+    case 'locating':
+      return { step: step + '...', fraction: null, counts: '' };
+    case 'auditing':
+      return { step: 'Search finished. Checking website quality (visits every website)...', fraction: null, counts: '' };
+    case 'filtering':
+      return { step: 'Search finished. Applying filters and building the Excel file...', fraction: null, counts: '' };
+  }
+
+  if (!p || !p.searches_total) return { step: step + '...', fraction: null, counts: '' };
+
+  const fraction = p.searches_done / p.searches_total;
+  const found = p.found + ' businesses listed \u00b7 ' + p.details_done + ' details collected';
+
+  if (p.searches_done < p.searches_total) {
+    let counts = p.searches_done + ' / ' + p.searches_total + ' map searches (' + Math.floor(fraction * 100) + '%) \u00b7 ' + found;
+    // Searches take most of the time and are spread over the whole run, so they predict the remaining time well.
+    if (fraction >= 0.03) counts += ' \u00b7 about ' + formatDuration(elapsedMs * (1 - fraction) / fraction) + ' left';
+    return { step: step + '...', fraction, counts };
+  }
+
+  if (p.details_done < p.found) {
+    return { step: 'All map searches done. Collecting the remaining business details...', fraction: 1, counts: found };
+  }
+
+  return { step: 'Scraping finished. Closing the browser (can take a minute or two on Windows)...', fraction: null, counts: found };
+}
+
+function formatDuration(ms) {
+  const min = Math.round(ms / 60000);
+  if (min < 1) return 'less than a minute';
+  if (min < 60) return min + ' min';
+  return Math.floor(min / 60) + ' h ' + (min % 60) + ' min';
+}
+
+function liveText(j) {
+  const l = j && j.live;
+  if (!l || !l.total) return '';
+  return '<strong>So far:</strong> ' + l.total + ' businesses in the selected places \u00b7 no website ' +
+    l.no_website + ' (' + l.no_website_pct.toFixed(1) + '%) \u00b7 no real website ' +
+    l.no_real_website + ' (' + l.no_real_website_pct.toFixed(1) + '%)';
+}
+
+function skippedNote(j) {
+  if (!j.skipped || !j.skipped.length) return '';
+  return '<p class="muted" style="color:#9a6700">Could not find these places on the map, so they were skipped: ' +
+    escapeHTML(j.skipped.join('; ')) + '</p>';
+}
+
+function setupTool(formId, statusId, url, renderDone) {
+  const form = document.getElementById(formId);
+  const statusEl = document.getElementById(statusId);
+  const submitBtn = form.querySelector('button[type=submit]');
+  let timer = null;
+  let jobId = null;
+
+  function show(cls, html) {
+    statusEl.className = 'status visible ' + cls;
+    statusEl.innerHTML = html;
+  }
+
+  // Built once per run so the Cancel button isn't re-created on every refresh.
+  function showRunning(j, elapsedMs) {
+    if (!statusEl.classList.contains('running')) {
+      show('running', '<div class="step"></div><div class="bar"><div></div></div><div class="counts muted"></div>' +
+        '<div class="live"></div><div class="elapsed"></div>' +
+        '<div class="actions" style="margin-top:.8rem"><button type="button" class="secondary">Cancel</button></div>');
+      statusEl.querySelector('button.secondary').onclick = async (ev) => {
+        if (!jobId) return;
+        ev.target.disabled = true;
+        ev.target.textContent = 'Cancelling...';
+        await fetch('/api/cancel/' + jobId, { method: 'POST' });
+      };
+    }
+    const v = progressView(j, elapsedMs);
+    const bar = statusEl.querySelector('.bar');
+    bar.classList.toggle('indeterminate', v.fraction == null);
+    bar.firstElementChild.style.width = v.fraction == null ? '' : (v.fraction * 100).toFixed(1) + '%';
+    statusEl.querySelector('.step').innerHTML = v.step;
+    statusEl.querySelector('.counts').textContent = v.counts;
+    statusEl.querySelector('.live').innerHTML = liveText(j);
+    statusEl.querySelector('.elapsed').textContent = j ? 'Running for ' + formatElapsed(elapsedMs) +
+      '. You can leave this page open and come back.' : '';
+  }
+
+  function finish() {
+    clearInterval(timer);
+    submitBtn.disabled = false;
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (form.pickers) {
+      form.pickers.services.commitPending();
+      form.pickers.places.commitPending();
+      if (!form.pickers.services.selected().length || !form.pickers.places.selected().length) {
+        show('fail', 'Please pick at least one type of business and one place.');
+        return;
+      }
+    }
+    clearInterval(timer);
+    jobId = null;
+    submitBtn.disabled = true;
+    statusEl.className = 'status';
+    showRunning(null, 0);
+
+    const resp = await fetch(url, { method: 'POST', body: new FormData(form) });
+    if (!resp.ok) {
+      show('fail', escapeHTML(await resp.text()));
+      submitBtn.disabled = false;
+      return;
+    }
+
+    jobId = (await resp.json()).job_id;
+    const started = Date.now();
+
+    const tick = async () => {
+      let j;
+      try {
+        j = await (await fetch('/api/status/' + jobId)).json();
+      } catch {
+        return; // transient network hiccup, try again next tick
+      }
+
+      if (j.status === 'done') {
+        finish();
+        show('ok', renderDone(j) + '<div class="elapsed">Took ' + formatElapsed(Date.now() - started) + '</div>');
+      } else if (j.status === 'error') {
+        finish();
+        show('fail', '<strong>Failed:</strong> ' + escapeHTML(j.error));
+      } else if (j.status === 'cancelled') {
+        finish();
+        show('fail', 'Cancelled.');
+      } else {
+        showRunning(j, Date.now() - started);
+      }
+    };
+
+    timer = setInterval(tick, 2000);
+    tick();
+    statusEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+}
+
+setupTool('leads-form', 'leads-status', '/api/run', (j) => {
+  let html = '<div class="big">' + j.filtered_count + ' leads</div>' +
+    '<div class="muted">matched your filters, out of ' + j.raw_count + ' businesses found.</div>' +
+    skippedNote(j) +
+    '<div class="downloads">' +
+    '<a class="main" href="' + j.leads_xlsx_url + '" download>Download leads (Excel)</a>' +
+    '<a href="' + j.leads_csv_url + '" download>Leads as CSV</a>' +
+    '<a href="' + j.raw_csv_url + '" download>Everything found (results.csv)</a></div>' +
+    '<p class="muted">The Excel file has a <strong>Leads</strong> sheet and a <strong>Summary</strong> sheet with the search you ran and the website numbers below.</p>';
+  return html + (j.market ? renderStats(j.market) : '');
+});
+
+function renderStats(m) {
+  const o = m.overall;
+  const row = (label, n, pct, cls) =>
+    '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + label + '</td><td class="num">' + n +
+    '</td><td class="num">' + pct.toFixed(1) + '%</td></tr>';
+  const pctCell = (n, pct) => '<td class="num">' + n + ' <span class="muted">(' + pct.toFixed(1) + '%)</span></td>';
+
+  let html = '<h2 style="margin:1.4rem 0 0">Website status of all businesses found</h2>';
+  if (m.coverage === 'thorough') {
+    html += '<div class="muted">' + m.outside_area + ' results outside the selected places were not counted.</div>';
+  }
+  if (o.total === 0) return html + '<p>No businesses found.</p>';
+
+  html += '<table class="stats">' +
+    row('Total businesses found', o.total, 100) +
+    row('No website at all', o.no_website, o.no_website_pct, 'key') +
+    row('Only a social or free page (Instagram, Linktree, Wix, Yelp...)', o.generic_only, o.generic_only_pct) +
+    row('No real website (both of the above)', o.no_real_website, o.no_real_website_pct, 'key') +
+    row('Has its own website', o.own_website, o.own_website_pct) +
+    '</table>';
+
+  if (m.groups.length > 1) {
+    html += '<h2 style="margin:1.4rem 0 0">By type of business and place</h2>' +
+      '<table class="stats"><tr class="key"><td>Type of business</td><td>Place</td><td class="num">Found</td>' +
+      '<td class="num">No website</td><td class="num">No real website</td></tr>';
+    m.groups.forEach((g) => {
+      html += '<tr><td>' + escapeHTML(g.service) + '</td><td>' + escapeHTML(g.place) + '</td>' +
+        '<td class="num">' + g.total + '</td>' + pctCell(g.no_website, g.no_website_pct) +
+        pctCell(g.no_real_website, g.no_real_website_pct) + '</tr>';
+    });
+    html += '</table><p class="muted">A business found by more than one search is counted once, under the first one.</p>';
+  }
+
+  if (m.coverage === 'standard' && o.total >= 100) {
+    html += '<p class="muted">Quick coverage stops at about 120 businesses per search, so real totals are probably higher. Use "Whole city" under Advanced settings for a full count.</p>';
+  }
+  return html;
+}
+</script>
+</body>
+</html>
