@@ -37,27 +37,18 @@ var auditColumnHeaders = []string{
 	"trust_score", "conversion_score", "opportunity_score", "audit_notes",
 }
 
-// genericSiteDomains are hosts that aren't a business's own website: social
-// profiles, link-in-bio pages, free blog/site-builder subdomains, Google
-// listing links, and directory/ordering platforms. Such a "website" scores 0.
 var genericSiteDomains = []string{
-	// social / messaging
 	"facebook.com", "fb.com", "fb.me", "instagram.com", "twitter.com", "x.com", "tiktok.com",
 	"youtube.com", "youtu.be", "linkedin.com", "pinterest.com", "threads.net", "wa.me",
-	"whatsapp.com", "t.me", "snapchat.com",
-	// link-in-bio
-	"linktr.ee", "beacons.ai", "bio.link", "carrd.co", "taplink.cc", "linkin.bio",
-	// free blog / site-builder subdomains
-	"blogspot.com", "blogger.com", "wordpress.com", "wixsite.com", "weebly.com", "weeblysite.com",
-	"godaddysites.com", "square.site", "sites.google.com", "business.site", "jimdosite.com",
-	"webnode.com", "strikingly.com", "mystrikingly.com", "tumblr.com", "medium.com", "site123.me",
-	"yolasite.com", "ueniweb.com", "company.site",
-	// Google listing links
-	"g.page", "goo.gl", "google.com",
-	// directories / ordering platforms
-	"yelp.com", "tripadvisor.com", "doordash.com", "ubereats.com", "grubhub.com", "opentable.com",
-	"toasttab.com", "order.online", "menufy.com", "seamless.com", "zomato.com", "swiggy.com",
-	"justdial.com", "clover.com", "chownow.com", "slicelife.com",
+	"whatsapp.com", "t.me", "snapchat.com", "linktr.ee", "beacons.ai", "bio.link",
+	"carrd.co", "taplink.cc", "linkin.bio", "blogspot.com", "blogger.com", "wordpress.com",
+	"wixsite.com", "weebly.com", "weeblysite.com", "godaddysites.com", "square.site",
+	"sites.google.com", "business.site", "jimdosite.com", "webnode.com", "strikingly.com",
+	"mystrikingly.com", "tumblr.com", "medium.com", "site123.me", "yolasite.com",
+	"ueniweb.com", "company.site", "g.page", "goo.gl", "google.com", "yelp.com",
+	"tripadvisor.com", "doordash.com", "ubereats.com", "grubhub.com", "opentable.com",
+	"toasttab.com", "order.online", "menufy.com", "seamless.com", "zomato.com",
+	"swiggy.com", "justdial.com", "clover.com", "chownow.com", "slicelife.com",
 }
 
 var (
@@ -78,7 +69,6 @@ var (
 // for a single business website.
 type websiteAudit struct {
 	Reachable        bool
-	Generic          bool // not the business's own site (social/free builder/directory)
 	TechnicalScore   int
 	SEOScore         int
 	ContentScore     int
@@ -89,40 +79,17 @@ type websiteAudit struct {
 	Findings         []string
 }
 
-// genericSiteAudit scores a generic/third-party "website" as the worst possible
-// site without fetching it.
-func genericSiteAudit(domain string) websiteAudit {
-	return websiteAudit{
-		Generic:  true,
-		Findings: []string{fmt.Sprintf("generic/third-party page (%s), not the business's own website", domain)},
-	}
-}
-
-// genericSiteDomain returns the matching genericSiteDomains entry for
-// website's host, or "" if it looks like the business's own domain.
 func genericSiteDomain(website string) string {
-	return matchHost(website, genericSiteDomains)
-}
-
-// matchHost returns the first domain that equals rawURL's host or is a parent
-// domain of it (so "x.com" matches "www.x.com" but not "box.com").
-func matchHost(rawURL string, domains []string) string {
-	u, err := url.Parse(normalizeAuditURL(strings.TrimSpace(rawURL)))
+	u, err := url.Parse(normalizeAuditURL(strings.TrimSpace(website)))
 	if err != nil {
 		return ""
 	}
-
 	host := strings.ToLower(u.Hostname())
-	if host == "" {
-		return ""
-	}
-
-	for _, d := range domains {
-		if host == d || strings.HasSuffix(host, "."+d) {
-			return d
+	for _, domain := range genericSiteDomains {
+		if host == domain || strings.HasSuffix(host, "."+domain) {
+			return domain
 		}
 	}
-
 	return ""
 }
 
@@ -411,7 +378,7 @@ func auditColumnValues(a *websiteAudit) []string {
 	}
 
 	notes := strings.Join(a.Findings, "; ")
-	if !a.Reachable && !a.Generic {
+	if !a.Reachable {
 		notes = "unreachable: " + notes
 	}
 

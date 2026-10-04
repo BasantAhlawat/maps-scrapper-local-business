@@ -180,6 +180,8 @@ func describeFilters(crit filterCriteria) string {
 			d = "Rating at most " + strconv.FormatFloat(op.floatVal, 'f', -1, 64)
 		case "max_website_score":
 			d = fmt.Sprintf("Poor website: score at most %d", op.intVal)
+		case "weak_website":
+			d = "Weak website (surface scan)"
 		case "min_opportunity_score":
 			d = fmt.Sprintf("Opportunity score at least %d", op.intVal)
 		default:

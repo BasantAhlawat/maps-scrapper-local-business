@@ -12,7 +12,12 @@ import (
 // xlsxBold marks a cell whose text should be bold.
 type xlsxBold string
 
-// xlsxSheet is one worksheet. Cells are string, xlsxBold, int or float64.
+// xlsxLink is a clickable cell showing text and opening url.
+type xlsxLink struct {
+	url, text string
+}
+
+// xlsxSheet is one worksheet. Cells are string, xlsxBold, xlsxLink, int or float64.
 type xlsxSheet struct {
 	name string
 	rows [][]any
@@ -21,6 +26,16 @@ type xlsxSheet struct {
 }
 
 const maxXLSXCellText = 32767
+
+// Excel ignores hyperlinks longer than this.
+const maxXLSXLinkLen = 2079
+
+// Cell style indexes into cellXfs in styles.xml.
+const (
+	styleBold   = 1
+	styleHeader = 2
+	styleLink   = 3
+)
 
 // writeXLSX writes a minimal Excel workbook, so no spreadsheet library is needed.
 func writeXLSX(path string, sheets []xlsxSheet) error {
@@ -73,17 +88,27 @@ func writeXLSX(path string, sheets []xlsxSheet) error {
 		// Style 0 = normal, style 1 = bold.
 		"xl/styles.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
 			`<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-			`<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>` +
-			`<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>` +
+			`<fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font>` +
+			`<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>` +
+			`<font><u/><sz val="11"/><color rgb="FF0563C1"/><name val="Calibri"/></font></fonts>` +
+			`<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>` +
+			`<fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/><bgColor indexed="64"/></patternFill></fill></fills>` +
 			`<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
 			`<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-			`<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
-			`<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>` +
+			`<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
+			`<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>` +
+			`<xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
+			`<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>` +
 			`</styleSheet>`,
 	}
 
 	for i, sh := range sheets {
-		files[fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1)] = sheetXML(sh)
+		xmlBody, rels := sheetXML(sh)
+		files[fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1)] = xmlBody
+
+		if rels != "" {
+			files[fmt.Sprintf("xl/worksheets/_rels/sheet%d.xml.rels", i+1)] = rels
+		}
 	}
 
 	for _, name := range []string{"[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/styles.xml"} {
@@ -93,9 +118,12 @@ func writeXLSX(path string, sheets []xlsxSheet) error {
 	}
 
 	for i := range sheets {
-		name := fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1)
-		if err := writeZipFile(zw, name, files[name]); err != nil {
-			return err
+		for _, name := range []string{fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1), fmt.Sprintf("xl/worksheets/_rels/sheet%d.xml.rels", i+1)} {
+			if content, ok := files[name]; ok {
+				if err := writeZipFile(zw, name, content); err != nil {
+					return err
+				}
+			}
 		}
 	}
 
@@ -121,11 +149,14 @@ func wrapIfAny(tag, inner string) string {
 	return "<" + tag + ">" + inner + "</" + tag + ">"
 }
 
-func sheetXML(sh xlsxSheet) string {
-	var b strings.Builder
+// sheetXML returns the worksheet XML and, when it has hyperlinks, its relationships part.
+func sheetXML(sh xlsxSheet) (string, string) {
+	var b, links, rels strings.Builder
+
+	linkCount := 0
 
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
+	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">`)
 
 	if sh.dataTable {
 		b.WriteString(`<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`)
@@ -144,11 +175,19 @@ func sheetXML(sh xlsxSheet) string {
 	b.WriteString("<sheetData>")
 
 	for r, row := range sh.rows {
-		fmt.Fprintf(&b, `<row r="%d">`, r+1)
+		if sh.dataTable && r == 0 {
+			fmt.Fprintf(&b, `<row r="%d" ht="22" customHeight="1">`, r+1)
+		} else {
+			fmt.Fprintf(&b, `<row r="%d">`, r+1)
+		}
 
 		for c, v := range row {
 			ref := colName(c) + strconv.Itoa(r+1)
-			bold := sh.dataTable && r == 0
+
+			style := 0
+			if sh.dataTable && r == 0 {
+				style = styleHeader
+			}
 
 			switch val := v.(type) {
 			case int:
@@ -156,9 +195,20 @@ func sheetXML(sh xlsxSheet) string {
 			case float64:
 				fmt.Fprintf(&b, `<c r="%s"><v>%s</v></c>`, ref, strconv.FormatFloat(val, 'f', -1, 64))
 			case xlsxBold:
-				writeTextCell(&b, ref, string(val), true)
+				writeTextCell(&b, ref, string(val), styleBold)
+			case xlsxLink:
+				if val.url == "" || len(val.url) > maxXLSXLinkLen {
+					writeTextCell(&b, ref, val.text, style)
+					continue
+				}
+
+				linkCount++
+				writeTextCell(&b, ref, val.text, styleLink)
+				fmt.Fprintf(&links, `<hyperlink ref="%s" r:id="rIdL%d"/>`, ref, linkCount)
+				fmt.Fprintf(&rels, `<Relationship Id="rIdL%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="%s" TargetMode="External"/>`,
+					linkCount, xmlText(val.url))
 			case string:
-				writeTextCell(&b, ref, val, bold)
+				writeTextCell(&b, ref, val, style)
 			}
 		}
 
@@ -171,26 +221,32 @@ func sheetXML(sh xlsxSheet) string {
 		fmt.Fprintf(&b, `<autoFilter ref="%s"/>`, ref)
 	}
 
+	b.WriteString(wrapIfAny("hyperlinks", links.String()))
 	b.WriteString("</worksheet>")
 
-	return b.String()
+	if linkCount == 0 {
+		return b.String(), ""
+	}
+
+	return b.String(), `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+		`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + rels.String() + `</Relationships>`
 }
 
-func writeTextCell(b *strings.Builder, ref, text string, bold bool) {
+func writeTextCell(b *strings.Builder, ref, text string, style int) {
 	if text == "" {
 		return
 	}
 
-	style := ""
-	if bold {
-		style = ` s="1"`
+	styleAttr := ""
+	if style != 0 {
+		styleAttr = fmt.Sprintf(` s="%d"`, style)
 	}
 
 	if len(text) > maxXLSXCellText {
 		text = text[:maxXLSXCellText]
 	}
 
-	fmt.Fprintf(b, `<c r="%s" t="inlineStr"%s><is><t xml:space="preserve">%s</t></is></c>`, ref, style, xmlText(text))
+	fmt.Fprintf(b, `<c r="%s" t="inlineStr"%s><is><t xml:space="preserve">%s</t></is></c>`, ref, styleAttr, xmlText(text))
 }
 
 // filterRef is the header+data range for Excel's filter buttons, or "" for none.
@@ -226,6 +282,10 @@ func columnWidths(rows [][]any) []float64 {
 			}
 
 			n := float64(len([]rune(fmt.Sprint(v)))) + 2
+			if link, ok := v.(xlsxLink); ok {
+				n = float64(len([]rune(link.text))) + 2
+			}
+
 			if n > widths[c] {
 				widths[c] = min(n, maxWidth)
 			}
