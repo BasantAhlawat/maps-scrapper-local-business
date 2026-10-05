@@ -48,6 +48,8 @@ type job struct {
 	Skipped       []string       `json:"skipped,omitempty"`
 	Progress      *progress      `json:"progress,omitempty"`
 	Live          *websiteCounts `json:"live,omitempty"`
+	Areas         []areaReport   `json:"areas,omitempty"`
+	Outside       int            `json:"outside,omitempty"`
 
 	cancel context.CancelFunc
 }
@@ -84,6 +86,7 @@ type scrapeParams struct {
 	concurrency int
 	inactivity  string
 	extraArgs   []string
+	maxAreas    int // deep map analysis: most map squares searched per place
 }
 
 var socialDomains = []string{"facebook.com", "instagram.com", "linktr.ee", "twitter.com", "x.com"}
@@ -153,8 +156,6 @@ func handleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	queries := searchQueries(spec)
-
 	crit := filterCriteria{
 		auditWebsites: r.FormValue("audit_websites") == "on",
 		surfaceScan:   r.FormValue("surface_scan") == "on",
@@ -216,7 +217,7 @@ func handleRun(w http.ResponseWriter, r *http.Request) {
 	jobs[id] = j
 	mu.Unlock()
 
-	go runJob(j, queries, sp.depth, sp.concurrency, sp.inactivity, crit)
+	go runJob(j, spec, sp, crit)
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"job_id": id})
@@ -298,7 +299,7 @@ func formInt(r *http.Request, name string, def int) int {
 	return n
 }
 
-func runJob(j *job, queries []string, depth, concurrency int, inactivity string, crit filterCriteria) {
+func runJob(j *job, spec searchSpec, sp scrapeParams, crit filterCriteria) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -312,49 +313,25 @@ func runJob(j *job, queries []string, depth, concurrency int, inactivity string,
 		return
 	}
 
-	queriesPath := filepath.Join(jobDir, "queries.txt")
-	if err := os.WriteFile(queriesPath, []byte(strings.Join(queries, "\n")+"\n"), 0o644); err != nil {
-		failJob(j, fmt.Errorf("cannot write queries file: %w", err))
-		return
-	}
-
-	rawCSVPath := filepath.Join(jobDir, "results.csv")
-
-	//nolint:gosec // arguments are constructed from validated numeric/duration values, not passed through a shell
-	cmd := exec.CommandContext(ctx, scraperBinary,
-		"-input", queriesPath,
-		"-results", rawCSVPath,
-		"-depth", strconv.Itoa(depth),
-		"-c", strconv.Itoa(concurrency),
-		"-exit-on-inactivity", inactivity,
+	var (
+		rawCSVPath string
+		ok         bool
 	)
-	// Chrome spawns many child processes; on cancel, kill the whole tree
-	// instead of just the top-level scraper process, and don't let a wedged
-	// process block Wait() forever.
-	cmd.Cancel = func() error { return killProcessTree(cmd) }
-	cmd.WaitDelay = 5 * time.Second
 
-	logPath := filepath.Join(jobDir, "scraper.log")
+	if spec.coverage == coverageThorough {
+		rawCSVPath, ok = runDeepSearch(ctx, j, spec, sp, jobDir)
+	} else {
+		sp.queries = searchQueries(spec)
 
-	logFile, err := os.Create(logPath)
-	if err != nil {
-		failJob(j, fmt.Errorf("cannot create log file: %w", err))
-		return
-	}
-	defer logFile.Close()
+		mu.Lock()
+		j.Progress = &progress{SearchesTotal: len(sp.queries)}
+		mu.Unlock()
 
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-
-	runErr := cmd.Run()
-
-	if ctx.Err() != nil {
-		cancelJob(j)
-		return
+		setStep(j, statusScraping, fmt.Sprintf("Running %d searches", len(sp.queries)))
+		rawCSVPath, ok = runScrape(ctx, j, sp, jobDir, "all")
 	}
 
-	if runErr != nil {
-		failJob(j, fmt.Errorf("scrape failed (see %s): %w", logPath, runErr))
+	if !ok {
 		return
 	}
 
@@ -759,13 +736,30 @@ const indexHTML = `<!DOCTYPE html>
       <div class="picker" data-picker="places" data-name="places_json" data-placeholder="Type a city or state, e.g. Jaipur"></div>
     </div>
     <div class="combo-summary"></div>
-    <input type="hidden" name="coverage" value="standard">
+  </fieldset>
+
+  <fieldset>
+    <legend>Search coverage</legend>
+    <div class="checks">
+      <label><input type="radio" name="coverage" value="standard" checked> Quick - one search per business type per place (about 120 results max each)</label><br>
+      <label><input type="radio" name="coverage" value="thorough"> Deep map analysis - find where businesses are and search every busy area (slow)</label>
+    </div>
+    <div class="row" id="deep-settings" style="display:none">
+      <label>Max areas per place <input type="number" name="max_areas" value="300" min="10" max="3000"></label>
+    </div>
+    <p class="filter-hint" id="deep-hint" style="display:none">
+      Uses the place's real boundary and OpenStreetMap data (shops, offices, clinics, restaurants, towns) to find
+      where businesses are. Empty land - forests, lakes, farmland, mountains - and anything outside the boundary is
+      skipped. Busy areas are searched as 2 km squares; very dense ones are split into 1 km squares and zoomed in
+      further. The busiest areas go first, up to the max per place. Each area takes about 30 s per search term
+	(divided by concurrency), so 300 areas x 1 term at concurrency 2 is about 75 minutes.
+    </p>
   </fieldset>
 
   <fieldset>
     <legend>Scrape settings</legend>
     <div class="row">
-      <label>Depth <input type="number" name="depth" value="1" min="1"></label>
+	<label>Depth <input type="number" name="depth" value="3" min="1"></label>
       <label>Concurrency <input type="number" name="concurrency" value="2" min="1"></label>
       <label>Exit after inactivity <input type="text" name="inactivity" value="3m"></label>
     </div>
@@ -1112,6 +1106,37 @@ form.querySelectorAll('.picker').forEach((root) => {
 });
 updateSummary();
 
+const depthInput = form.elements.depth;
+let depthEdited = false;
+depthInput.addEventListener('input', () => { depthEdited = true; });
+
+form.querySelectorAll('input[name=coverage]').forEach((radio) => {
+  radio.addEventListener('change', () => {
+    const deep = form.elements.coverage.value === 'thorough';
+    document.getElementById('deep-settings').style.display = deep ? 'flex' : 'none';
+    document.getElementById('deep-hint').style.display = deep ? 'block' : 'none';
+		if (!depthEdited) depthInput.value = deep ? '3' : '1';
+  });
+});
+
+function progressHTML(j) {
+  let html = '';
+  if (j.step) html += escapeHTML(j.step) + '<br>';
+  (j.areas || []).forEach((a) => {
+    html += escapeHTML(a.place) + ': ' + a.squares + ' areas to search' +
+      (a.fallback ? ' (map data unavailable - even grid inside the boundary)'
+        : ' of ' + a.busy_squares + ' busy areas, covering ' + a.coverage_pct + '% of ' + a.mapped + ' mapped businesses') + '<br>';
+  });
+  if (j.skipped && j.skipped.length) html += 'Not found on the map (skipped): ' + escapeHTML(j.skipped.join('; ')) + '<br>';
+  const p = j.progress;
+  if (p && p.searches_total) {
+    html += 'Searches done: ' + p.searches_done + ' of ' + p.searches_total +
+      ' (' + Math.round(p.searches_done * 100 / p.searches_total) + '%), businesses found: ' + p.found +
+      ', details read: ' + p.details_done + '<br>';
+  }
+  return html;
+}
+
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   clearInterval(pollTimer);
@@ -1149,8 +1174,10 @@ function poll(jobId) {
     const resp = await fetch('/api/status/' + jobId);
     const j = await resp.json();
 
-    if (j.status === 'scraping') {
-      statusEl.innerHTML = 'Scraping Google Maps... this can take a while depending on the number of queries.';
+    if (j.status === 'locating') {
+      statusEl.innerHTML = progressHTML(j) || 'Analysing the map...';
+    } else if (j.status === 'scraping') {
+      statusEl.innerHTML = progressHTML(j) || 'Scraping Google Maps...';
     } else if (j.status === 'auditing') {
       statusEl.innerHTML = 'Scrape finished, checking websites... this can take a while.';
     } else if (j.status === 'filtering') {

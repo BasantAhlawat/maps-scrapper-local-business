@@ -214,6 +214,51 @@ func CreateGridSeedJobs(
 		return nil, fmt.Errorf("grid produced 0 cells — check bounding box and cell size")
 	}
 
+	points := make([]grid.Point, len(cells))
+	for i, c := range cells {
+		points[i] = grid.Point{Lat: c.Lat, Lon: c.Lon, Zoom: zoom}
+	}
+
+	return createPointJobs(createCfg, langCode, r, maxDepth, email, points, dedup, exitMonitor, extraReviews)
+}
+
+// CreatePointSeedJobs produces one GmapJob per (query, point) pair, where each
+// point carries its own zoom level. It lets callers search only chosen areas.
+func CreatePointSeedJobs(
+	langCode string,
+	r io.Reader,
+	maxDepth int,
+	email bool,
+	points []grid.Point,
+	dedup deduper.Deduper,
+	exitMonitor exiter.Exiter,
+	extraReviews bool,
+	opts ...SeedJobOption,
+) ([]scrapemate.IJob, error) {
+	if len(points) == 0 {
+		return nil, fmt.Errorf("no grid points given")
+	}
+
+	for _, p := range points {
+		if p.Zoom < 1 || p.Zoom > 21 {
+			return nil, fmt.Errorf("invalid zoom level: %d", p.Zoom)
+		}
+	}
+
+	return createPointJobs(newSeedJobConfig(opts...), langCode, r, maxDepth, email, points, dedup, exitMonitor, extraReviews)
+}
+
+func createPointJobs(
+	createCfg seedJobConfig,
+	langCode string,
+	r io.Reader,
+	maxDepth int,
+	email bool,
+	cells []grid.Point,
+	dedup deduper.Deduper,
+	exitMonitor exiter.Exiter,
+	extraReviews bool,
+) ([]scrapemate.IJob, error) {
 	queries, err := readQueries(r)
 	if err != nil {
 		return nil, err
@@ -271,7 +316,7 @@ func CreateGridSeedJobs(
 				maxDepth,
 				email,
 				cell.GeoCoordinates(),
-				zoom,
+				cell.Zoom,
 				opts...,
 			)
 

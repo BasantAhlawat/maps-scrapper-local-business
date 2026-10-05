@@ -114,10 +114,16 @@ func parseSearchSpec(r *http.Request) (searchSpec, scrapeParams, error) {
 		inactivity = "3m"
 	}
 
+	depthDefault := 1
+	if spec.coverage == coverageThorough {
+		depthDefault = 3
+	}
+
 	sp := scrapeParams{
-		depth:       formInt(r, "depth", 10),
-		concurrency: formInt(r, "concurrency", 4),
+		depth:       formInt(r, "depth", depthDefault),
+		concurrency: formInt(r, "concurrency", 2),
 		inactivity:  inactivity,
+		maxAreas:    min(formInt(r, "max_areas", defaultMaxAreas), maxMaxAreas),
 	}
 
 	return spec, sp, nil

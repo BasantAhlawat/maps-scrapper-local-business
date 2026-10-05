@@ -91,6 +91,8 @@ type Config struct {
 	// results-per-search limit imposed by Google Maps.
 	GridBBox   string  // "minLat,minLon,maxLat,maxLon"
 	GridCellKm float64 // size of each grid cell in km (default: 1.0)
+	// GridPoints is a file of "lat,lon,zoom" lines to search instead of a full grid.
+	GridPoints string
 	Version    bool
 }
 
@@ -145,6 +147,7 @@ func ParseConfig() *Config {
 	flag.BoolVar(&cfg.Resume, "resume", false, "resume a CLI file scrape by reading existing results and appending missing places")
 	flag.StringVar(&cfg.GridBBox, "grid-bbox", "", "bounding box for grid scraping: 'minLat,minLon,maxLat,maxLon' (e.g. '40.30,-3.80,40.50,-3.60')")
 	flag.Float64Var(&cfg.GridCellKm, "grid-cell", 1.0, "grid cell size in km [default: 1.0]. Use with -grid-bbox")
+	flag.StringVar(&cfg.GridPoints, "grid-points", "", "path to a file of 'lat,lon,zoom' lines; each query is searched at every point")
 	flag.IntVar(&cfg.BrowserPoolSize, "browser-pool-size", 0, "number of browser contexts for JS mode; 0 derives from concurrency and pages-per-browser")
 	flag.IntVar(&cfg.MaxPagesPerBrowser, "pages-per-browser", 1, "maximum concurrent pages per browser context in JS mode")
 	flag.BoolVar(&cfg.Version, "version", false, "returns the version of the tool")

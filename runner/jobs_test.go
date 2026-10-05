@@ -57,6 +57,32 @@ func TestCreateSeedJobsRejectsEmptyQueryBeforeCustomID(t *testing.T) {
 	}
 }
 
+func TestCreatePointSeedJobsUsesEachPointZoom(t *testing.T) {
+	t.Parallel()
+
+	points := []grid.Point{{Lat: 51.05, Lon: -114.07, Zoom: 15}, {Lat: 51.06, Lon: -114.08, Zoom: 16}}
+
+	jobs, err := runner.CreatePointSeedJobs("en", strings.NewReader("dentist #!# s0p0t0\n"), 10, false, points, nil, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(jobs) != 2 {
+		t.Fatalf("jobs = %d, want 2", len(jobs))
+	}
+
+	for i, want := range []string{"@51.050000,-114.070000,15z", "@51.060000,-114.080000,16z"} {
+		gj, ok := jobs[i].(*gmaps.GmapJob)
+		if !ok || !strings.Contains(gj.URL, want) || !strings.HasPrefix(gj.ID, "s0p0t0-") {
+			t.Errorf("job %d url=%s id=%s, want %s", i, gj.URL, gj.ID, want)
+		}
+	}
+
+	if _, err := runner.CreatePointSeedJobs("en", strings.NewReader("dentist"), 10, false, []grid.Point{{Zoom: 0}}, nil, nil, false); err == nil {
+		t.Fatal("want error for zoom 0")
+	}
+}
+
 func TestCreateGridSeedJobsRejectsEmptyQueryBeforeCustomID(t *testing.T) {
 	t.Parallel()
 

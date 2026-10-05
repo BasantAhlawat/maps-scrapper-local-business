@@ -35,7 +35,7 @@ func TestParseSearchSpec(t *testing.T) {
 		t.Fatalf("places = %v", spec.places)
 	}
 
-	if spec.coverage != coverageThorough || sp.depth != 10 || sp.concurrency != 4 || sp.inactivity != "3m" {
+	if spec.coverage != coverageThorough || sp.depth != 3 || sp.concurrency != 2 || sp.inactivity != "3m" {
 		t.Fatalf("defaults: coverage=%s sp=%+v", spec.coverage, sp)
 	}
 }
@@ -44,13 +44,16 @@ func TestParseSearchSpecPlainFieldsAndMissing(t *testing.T) {
 	req := httptest.NewRequest("POST", "/api/run", strings.NewReader("service=dog+groomer&city=Calgary&coverage=standard"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	spec, _, err := parseSearchSpec(req)
+	spec, sp, err := parseSearchSpec(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	if len(spec.services) != 1 || spec.services[0].Terms[0] != "dog groomer" || spec.places[0] != "Calgary" || spec.coverage != coverageStandard {
 		t.Fatalf("spec = %+v", spec)
+	}
+	if sp.depth != 1 || sp.concurrency != 2 {
+		t.Fatalf("quick defaults: depth=%d concurrency=%d", sp.depth, sp.concurrency)
 	}
 
 	missing := httptest.NewRequest("POST", "/api/run", strings.NewReader("city=Calgary"))

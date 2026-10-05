@@ -111,7 +111,30 @@ func (r *fileRunner) Run(ctx context.Context) (err error) {
 	exitMonitor := exiter.New()
 	seedOpts := r.seedJobOptions()
 
-	if r.cfg.GridBBox != "" {
+	if r.cfg.GridPoints != "" {
+		if r.cfg.FastMode || r.cfg.GridBBox != "" {
+			return fmt.Errorf("-grid-points cannot be used together with -fast-mode or -grid-bbox")
+		}
+
+		points, pointsErr := readPointsFile(r.cfg.GridPoints)
+		if pointsErr != nil {
+			return fmt.Errorf("invalid -grid-points: %w", pointsErr)
+		}
+
+		fmt.Fprintf(os.Stderr, "grid scraping: %d points\n", len(points))
+
+		seedJobs, err = runner.CreatePointSeedJobs(
+			r.cfg.LangCode,
+			r.input,
+			r.cfg.MaxDepth,
+			r.cfg.Email,
+			points,
+			dedup,
+			exitMonitor,
+			r.cfg.ExtraReviews,
+			seedOpts...,
+		)
+	} else if r.cfg.GridBBox != "" {
 		if r.cfg.FastMode {
 			return fmt.Errorf("-fast-mode cannot be used together with -grid-bbox")
 		}
@@ -188,6 +211,25 @@ func (r *fileRunner) Close(context.Context) error {
 	}
 
 	return nil
+}
+
+func readPointsFile(path string) ([]grid.Point, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	points, err := grid.ReadPoints(f)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(points) == 0 {
+		return nil, fmt.Errorf("%s has no points", path)
+	}
+
+	return points, nil
 }
 
 func (r *fileRunner) seedJobOptions() []runner.SeedJobOption {

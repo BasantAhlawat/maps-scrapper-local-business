@@ -5,7 +5,9 @@
 package grid
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"math"
 	"strconv"
 	"strings"
@@ -89,6 +91,53 @@ type Cell struct {
 // to gmaps.NewGmapJob as the geoCoordinates parameter.
 func (c Cell) GeoCoordinates() string {
 	return fmt.Sprintf("%f,%f", c.Lat, c.Lon)
+}
+
+// Point is a search location with its own Google Maps zoom level.
+type Point struct {
+	Lat  float64
+	Lon  float64
+	Zoom int
+}
+
+// GeoCoordinates returns the point in "lat,lon" format.
+func (p Point) GeoCoordinates() string {
+	return fmt.Sprintf("%f,%f", p.Lat, p.Lon)
+}
+
+// ReadPoints parses one "lat,lon,zoom" point per line. Blank lines and lines
+// starting with # are ignored.
+func ReadPoints(r io.Reader) ([]Point, error) {
+	var points []Point
+
+	scanner := bufio.NewScanner(r)
+	line := 0
+
+	for scanner.Scan() {
+		line++
+
+		text := strings.TrimSpace(scanner.Text())
+		if text == "" || strings.HasPrefix(text, "#") {
+			continue
+		}
+
+		parts := strings.Split(text, ",")
+		if len(parts) != 3 {
+			return nil, fmt.Errorf("line %d: want lat,lon,zoom, got %q", line, text)
+		}
+
+		lat, errLat := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+		lon, errLon := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+		zoom, errZoom := strconv.Atoi(strings.TrimSpace(parts[2]))
+
+		if errLat != nil || errLon != nil || errZoom != nil || lat < -90 || lat > 90 || lon < -180 || lon > 180 || zoom < 1 || zoom > 21 {
+			return nil, fmt.Errorf("line %d: invalid point %q", line, text)
+		}
+
+		points = append(points, Point{Lat: lat, Lon: lon, Zoom: zoom})
+	}
+
+	return points, scanner.Err()
 }
 
 // GenerateCells divides bbox into a grid where each cell is approximately

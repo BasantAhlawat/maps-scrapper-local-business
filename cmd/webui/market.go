@@ -164,13 +164,18 @@ func percent(part, total int) float64 {
 // gridSettings picks a cell size that keeps the scan at or below maxGridCells,
 // and a zoom level wide enough for Google Maps to show a whole cell.
 func gridSettings(bbox grid.BoundingBox) (cellKm float64, zoom int) {
+	return gridSettingsFor(bbox, maxGridCells)
+}
+
+// gridSettingsFor is gridSettings with a custom cap on the number of cells.
+func gridSettingsFor(bbox grid.BoundingBox, maxCells int) (cellKm float64, zoom int) {
 	cellKm = 1.0
-	if n := grid.EstimateCellCount(bbox, 1.0); n > maxGridCells {
-		cellKm = math.Ceil(math.Sqrt(float64(n)/maxGridCells)*10) / 10
+	if n := grid.EstimateCellCount(bbox, 1.0); n > maxCells {
+		cellKm = math.Ceil(math.Sqrt(float64(n)/float64(maxCells))*10) / 10
 	}
 
 	// Per-axis rounding can still overshoot the square-root estimate slightly.
-	for grid.EstimateCellCount(bbox, cellKm) > maxGridCells {
+	for grid.EstimateCellCount(bbox, cellKm) > maxCells {
 		cellKm += 0.1
 	}
 
