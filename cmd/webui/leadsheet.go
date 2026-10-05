@@ -48,7 +48,7 @@ var baseLeadColumns = []leadColumn{
 	textCol("Phone", "phone"),
 	{"Google Maps", func(get func(string) string, _ leadRecord) any {
 		if link := get("link"); link != "" {
-			return xlsxLink{url: link, text: "Open in Maps"}
+			return xlsxLink{url: link, text: link}
 		}
 
 		return ""

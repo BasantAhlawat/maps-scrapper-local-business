@@ -88,7 +88,7 @@ func TestFilterLeadsWritesFormattedWorkbook(t *testing.T) {
 
 	sheet := files["xl/worksheets/sheet1.xml"]
 
-	for _, want := range []string{">Business name<", ">Phone<", ">Google Maps<", ">Lead status<", ">Notes<", ">Open in Maps<", ">Jaipur<", ">302001<", "<hyperlinks>"} {
+	for _, want := range []string{">Business name<", ">Phone<", ">Google Maps<", ">Lead status<", ">Notes<", ">https://maps.google.com/?cid=1<", ">Jaipur<", ">302001<", "<hyperlinks>"} {
 		if !strings.Contains(sheet, want) {
 			t.Errorf("sheet missing %q", want)
 		}
