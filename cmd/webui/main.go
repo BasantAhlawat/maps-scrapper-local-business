@@ -752,14 +752,14 @@ const indexHTML = `<!DOCTYPE html>
       where businesses are. Empty land - forests, lakes, farmland, mountains - and anything outside the boundary is
       skipped. Busy areas are searched as 2 km squares; very dense ones are split into 1 km squares and zoomed in
       further. The busiest areas go first, up to the max per place. Each area takes about 30 s per search term
-	(divided by concurrency), so 300 areas x 1 term at concurrency 2 is about 75 minutes.
+      (divided by concurrency), so 300 areas x 1 term at concurrency 4 is about 40 minutes.
     </p>
   </fieldset>
 
   <fieldset>
     <legend>Scrape settings</legend>
     <div class="row">
-	<label>Depth <input type="number" name="depth" value="3" min="1"></label>
+      <label>Depth <input type="number" name="depth" value="1" min="1"></label>
       <label>Concurrency <input type="number" name="concurrency" value="2" min="1"></label>
       <label>Exit after inactivity <input type="text" name="inactivity" value="3m"></label>
     </div>
@@ -1106,16 +1106,11 @@ form.querySelectorAll('.picker').forEach((root) => {
 });
 updateSummary();
 
-const depthInput = form.elements.depth;
-let depthEdited = false;
-depthInput.addEventListener('input', () => { depthEdited = true; });
-
 form.querySelectorAll('input[name=coverage]').forEach((radio) => {
   radio.addEventListener('change', () => {
     const deep = form.elements.coverage.value === 'thorough';
     document.getElementById('deep-settings').style.display = deep ? 'flex' : 'none';
     document.getElementById('deep-hint').style.display = deep ? 'block' : 'none';
-		if (!depthEdited) depthInput.value = deep ? '3' : '1';
   });
 });
 
